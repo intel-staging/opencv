@@ -15,8 +15,6 @@
 
 #if IPP_VERSION_X100 >= 700
 
-// Functions marked "full IPP" below are not in ICV: in ICV builds the getters return 0 for them,
-// even if the tables in ipp_hal_reduce() enable the combination.
 
 /////////////////////////////// dim = 1: reduce each source row ///////////////////////////////
 
@@ -105,14 +103,12 @@ static IppStatus ippReduceRowSumSqr64f(const void* src, int width, void* dst)
     return CV_INSTRUMENT_FUN_IPP(ippsDotProd_64f, (const Ipp64f*)src, (const Ipp64f*)src, width, (Ipp64f*)dst);
 }
 
-#if !defined(HAVE_IPP_ICV)
-// ipps functions for single channel rows: ippsSum_64f, ippsMax_*, ippsMin_*
+// ipps functions for single channel rows: ippsSum_64f, ippsMax_32s, ippsMin_32s
 template<typename T, IppStatus (CV_STDCALL *fn)(const T*, int, T*)>
 static IppStatus ippsReduceRow(const void* src, int width, void* dst)
 {
     return CV_INSTRUMENT_FUN_IPP(fn, (const T*)src, width, (T*)dst);
 }
-#endif
 
 #define IPP_REDUCE_ROW_SUM(T, cn, fn) \
     (ddepth == CV_32S ? (IppReduceRowFunc)ippReduceRowSum<T, cn, int, fn>   : \
@@ -154,9 +150,7 @@ static IppReduceRowFunc getReduceRowFunc(int op, int src_type, int ddepth)
         case CV_32FC1: return IPP_REDUCE_ROW_SUM_32F(1, ippiSum_32f_C1R);
         case CV_32FC3: return IPP_REDUCE_ROW_SUM_32F(3, ippiSum_32f_C3R);
         case CV_32FC4: return IPP_REDUCE_ROW_SUM_32F(4, ippiSum_32f_C4R);
-#if !defined(HAVE_IPP_ICV)
         case CV_64FC1: return ddepth == CV_64F ? ippsReduceRow<Ipp64f, ippsSum_64f> : 0;
-#endif
         default:       return 0;
         }
     }
@@ -168,18 +162,13 @@ static IppReduceRowFunc getReduceRowFunc(int op, int src_type, int ddepth)
         case CV_16UC1: return IPP_REDUCE_ROW_MINMAX(Ipp16u, 1, ippiMax_16u_C1R, ippiMin_16u_C1R);
         case CV_16SC1: return IPP_REDUCE_ROW_MINMAX(Ipp16s, 1, ippiMax_16s_C1R, ippiMin_16s_C1R);
         case CV_32FC1: return IPP_REDUCE_ROW_MINMAX(Ipp32f, 1, ippiMax_32f_C1R, ippiMin_32f_C1R);
-#if !defined(HAVE_IPP_ICV)
         case CV_8UC3:  return IPP_REDUCE_ROW_MINMAX(Ipp8u,  3, ippiMax_8u_C3R,  ippiMin_8u_C3R);
         case CV_8UC4:  return IPP_REDUCE_ROW_MINMAX(Ipp8u,  4, ippiMax_8u_C4R,  ippiMin_8u_C4R);
         case CV_16UC3: return IPP_REDUCE_ROW_MINMAX(Ipp16u, 3, ippiMax_16u_C3R, ippiMin_16u_C3R);
         case CV_16UC4: return IPP_REDUCE_ROW_MINMAX(Ipp16u, 4, ippiMax_16u_C4R, ippiMin_16u_C4R);
         case CV_16SC3: return IPP_REDUCE_ROW_MINMAX(Ipp16s, 3, ippiMax_16s_C3R, ippiMin_16s_C3R);
         case CV_16SC4: return IPP_REDUCE_ROW_MINMAX(Ipp16s, 4, ippiMax_16s_C4R, ippiMin_16s_C4R);
-        case CV_32FC3: return IPP_REDUCE_ROW_MINMAX(Ipp32f, 3, ippiMax_32f_C3R, ippiMin_32f_C3R);
-        case CV_32FC4: return IPP_REDUCE_ROW_MINMAX(Ipp32f, 4, ippiMax_32f_C4R, ippiMin_32f_C4R);
         case CV_32SC1: return isMax ? ippsReduceRow<Ipp32s, ippsMax_32s> : ippsReduceRow<Ipp32s, ippsMin_32s>;
-        case CV_64FC1: return isMax ? ippsReduceRow<Ipp64f, ippsMax_64f> : ippsReduceRow<Ipp64f, ippsMin_64f>;
-#endif
         default:       return 0;
         }
     }
@@ -193,18 +182,14 @@ static IppReduceRowFunc getReduceRowFunc(int op, int src_type, int ddepth)
         case CV_32SC1: return IPP_REDUCE_ROW_SUMSQR(Ipp32s, 1, ippiDotProd_32s64f_C1R);
         case CV_32FC1: return IPP_REDUCE_ROW_SUMSQR_32F(1, ippiDotProd_32f64f_C1R);
         case CV_64FC1: return ddepth == CV_64F ? ippReduceRowSumSqr64f : 0;
-#if !defined(HAVE_IPP_ICV)
         case CV_8UC3:  return IPP_REDUCE_ROW_SUMSQR(Ipp8u,  3, ippiDotProd_8u64f_C3R);
         case CV_8UC4:  return IPP_REDUCE_ROW_SUMSQR(Ipp8u,  4, ippiDotProd_8u64f_C4R);
         case CV_16UC3: return IPP_REDUCE_ROW_SUMSQR(Ipp16u, 3, ippiDotProd_16u64f_C3R);
         case CV_16UC4: return IPP_REDUCE_ROW_SUMSQR(Ipp16u, 4, ippiDotProd_16u64f_C4R);
-        case CV_16SC3: return IPP_REDUCE_ROW_SUMSQR(Ipp16s, 3, ippiDotProd_16s64f_C3R);
-        case CV_16SC4: return IPP_REDUCE_ROW_SUMSQR(Ipp16s, 4, ippiDotProd_16s64f_C4R);
         case CV_32SC3: return IPP_REDUCE_ROW_SUMSQR(Ipp32s, 3, ippiDotProd_32s64f_C3R);
         case CV_32SC4: return IPP_REDUCE_ROW_SUMSQR(Ipp32s, 4, ippiDotProd_32s64f_C4R);
         case CV_32FC3: return IPP_REDUCE_ROW_SUMSQR_32F(3, ippiDotProd_32f64f_C3R);
         case CV_32FC4: return IPP_REDUCE_ROW_SUMSQR_32F(4, ippiDotProd_32f64f_C4R);
-#endif
         default:       return 0;
         }
     }
@@ -237,15 +222,6 @@ static IppStatus ippsReduceAcc(const void* src, void* acc, int len)
     return CV_INSTRUMENT_FUN_IPP(fn, (const T*)acc, (const T*)src, (T*)acc, (Ipp32u)len);
 }
 
-#if !defined(HAVE_IPP_ICV)
-// in-place ipps functions: ippsAdd_64f_I, ippsMaxEvery/MinEvery_*_I
-template<typename T, IppStatus (CV_STDCALL *fn)(const T*, T*, int)>
-static IppStatus ippsReduceAccI(const void* src, void* acc, int len)
-{
-    return CV_INSTRUMENT_FUN_IPP(fn, (const T*)src, (T*)acc, len);
-}
-#endif
-
 static IppReduceAccFunc getReduceAccFunc(int op, int depth, int ddepth)
 {
     const bool isMax = op == cv::REDUCE_MAX;
@@ -254,9 +230,6 @@ static IppReduceAccFunc getReduceAccFunc(int op, int depth, int ddepth)
         if(depth == CV_8U  && ddepth == CV_32F) return ippReduceAcc<Ipp8u,  Ipp32f, ippiAdd_8u32f_C1IR>;
         if(depth == CV_16U && ddepth == CV_32F) return ippReduceAcc<Ipp16u, Ipp32f, ippiAdd_16u32f_C1IR>;
         if(depth == CV_32F && ddepth == CV_32F) return ippReduceAcc<Ipp32f, Ipp32f, ippiAdd_32f_C1IR>;
-#if !defined(HAVE_IPP_ICV)
-        if(depth == CV_64F && ddepth == CV_64F) return ippsReduceAccI<Ipp64f, ippsAdd_64f_I>;
-#endif
         return 0;
     }
     if(op == cv::REDUCE_SUM2)
@@ -274,10 +247,6 @@ static IppReduceAccFunc getReduceAccFunc(int op, int depth, int ddepth)
         case CV_16U: return isMax ? ippsReduceAcc<Ipp16u, ippsMaxEvery_16u> : ippsReduceAcc<Ipp16u, ippsMinEvery_16u>;
         case CV_32F: return isMax ? ippsReduceAcc<Ipp32f, ippsMaxEvery_32f> : ippsReduceAcc<Ipp32f, ippsMinEvery_32f>;
         case CV_64F: return isMax ? ippsReduceAcc<Ipp64f, ippsMaxEvery_64f> : ippsReduceAcc<Ipp64f, ippsMinEvery_64f>;
-#if !defined(HAVE_IPP_ICV)
-        case CV_16S: return isMax ? ippReduceAcc<Ipp16s, Ipp16s, ippiMaxEvery_16s_C1IR> : ippReduceAcc<Ipp16s, Ipp16s, ippiMinEvery_16s_C1IR>;
-        case CV_32S: return isMax ? ippsReduceAccI<Ipp32s, ippsMaxEvery_32s_I> : ippsReduceAccI<Ipp32s, ippsMinEvery_32s_I>;
-#endif
         default:     return 0;
         }
     }
@@ -299,7 +268,6 @@ int ipp_hal_reduce(const uchar* src_data, size_t src_step, int src_type, int wid
 
     // Supported combinations: bit masks of the destination depths. MIN/MAX: the destination has the source depth.
     // dim = 1 tables are [depth][channels - 1]. dim = 0 processes all channels as one, its tables are [depth].
-    // In ICV builds, the combinations that need full IPP functions are declined by the getters above.
     enum { S = 1 << CV_32S, F = 1 << CV_32F, D = 1 << CV_64F };
 #if defined(IPP_CALLS_ENFORCED)
     static const uchar sumRow[CV_64F + 1][4] = { /* C1     C2  C3     C4    */
@@ -314,7 +282,7 @@ int ipp_hal_reduce(const uchar* src_data, size_t src_step, int src_type, int wid
         /* 8U  */ {S|F|D, 0, S|F|D, S|F|D},
         /* 8S  */ {0,     0, 0,     0    },
         /* 16U */ {F|D,   0, F|D,   F|D  },
-        /* 16S */ {F|D,   0, F|D,   F|D  },
+        /* 16S */ {F|D,   0, 0,     0    },
         /* 32S */ {D,     0, D,     D    },
         /* 32F */ {F|D,   0, F|D,   F|D  },
         /* 64F */ {D,     0, 0,     0    }};
@@ -324,12 +292,12 @@ int ipp_hal_reduce(const uchar* src_data, size_t src_step, int src_type, int wid
         /* 16U */ {1, 0, 1, 1},
         /* 16S */ {1, 0, 1, 1},
         /* 32S */ {1, 0, 0, 0},
-        /* 32F */ {1, 0, 1, 1},
-        /* 64F */ {1, 0, 0, 0}};
+        /* 32F */ {1, 0, 0, 0},
+        /* 64F */ {0, 0, 0, 0}};
     //                                           8U 8S 16U 16S 32S 32F 64F
-    static const uchar sumCol[CV_64F + 1]    = { F, 0, F,  0,  0,  F,  D };
+    static const uchar sumCol[CV_64F + 1]    = { F, 0, F,  0,  0,  F,  0 };
     static const uchar sumSqrCol[CV_64F + 1] = { F, 0, F,  0,  0,  F,  0 };
-    static const uchar minMaxCol[CV_64F + 1] = { 1, 0, 1,  1,  1,  1,  1 };
+    static const uchar minMaxCol[CV_64F + 1] = { 1, 0, 1,  0,  0,  1,  1 };
 #else // IPP_CALLS_ENFORCED is not defined: combinations that are faster than OpenCV and keep OpenCV accuracy
     // Floating-point sums are accumulated in Ipp64f and converted once: the results may differ from OpenCV
     // in the last bits (different summation order), but not in accuracy.
@@ -419,7 +387,7 @@ int ipp_hal_reduce(const uchar* src_data, size_t src_step, int src_type, int wid
     if(dim == 1)
     {
         IppReduceRowFunc reduceRow = getReduceRowFunc(op, src_type, ddepth);
-        if(!reduceRow)  // full IPP function in an ICV build
+        if(!reduceRow)  // the tables above and the getter are out of sync
             return CV_HAL_ERROR_NOT_IMPLEMENTED;
 
         // Every row is independent. A stripe gets at least 64K elements: with one stripe per thread (OpenCV reduceC_)
@@ -440,7 +408,7 @@ int ipp_hal_reduce(const uchar* src_data, size_t src_step, int src_type, int wid
     else
     {
         IppReduceAccFunc accumulate = getReduceAccFunc(op, depth, ddepth);
-        if(!accumulate)  // full IPP function in an ICV build
+        if(!accumulate)  // the tables above and the getter are out of sync
             return CV_HAL_ERROR_NOT_IMPLEMENTED;
 
         // MIN/MAX and sums into the source depth start from the first row, like OpenCV;
