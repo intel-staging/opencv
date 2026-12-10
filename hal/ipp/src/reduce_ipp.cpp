@@ -304,10 +304,10 @@ int ipp_hal_reduce(const uchar* src_data, size_t src_step, int src_type, int wid
     static const uchar sumRow[CV_64F + 1][4] = { /* C1     C2  C3     C4    */
         /* 8U  */ {D,     0, S|F|D, D    },  // C1/C4 to 32S/32F: slower than OpenCV SIMD for short rows
         /* 8S  */ {0,     0, 0,     0    },
-        /* 16U */ {D,     0, F|D,   F|D  },  // C1 to 32F: slower than OpenCV SIMD for short rows
-        /* 16S */ {D,     0, F|D,   F|D  },  // C1 to 32F: slower than OpenCV SIMD for short rows
+        /* 16U */ {F|D,   0, F|D,   F|D  },  // C1 to 32F: wide rows only, see below
+        /* 16S */ {F|D,   0, F|D,   F|D  },  // C1 to 32F: wide rows only, see below
         /* 32S */ {0,     0, 0,     0    },
-        /* 32F */ {0,     0, F|D,   F|D  },  // C1: slower than OpenCV SIMD for short rows
+        /* 32F */ {0,     0, F|D,   F|D  },  // C1: slower than OpenCV SIMD with 1 thread
         /* 64F */ {0,     0, 0,     0    }}; // slower than OpenCV SIMD for short rows
     static const uchar sumSqrRow[CV_64F + 1][4] = { /* C1     C2  C3     C4    */
         /* 8U  */ {S|F|D, 0, S|F|D, S|F|D},
@@ -365,8 +365,12 @@ int ipp_hal_reduce(const uchar* src_data, size_t src_step, int src_type, int wid
         return CV_HAL_ERROR_NOT_IMPLEMENTED;
 
 #if !defined(IPP_CALLS_ENFORCED)
-    // One IPP call per row is slower than OpenCV for short rows
-    if(len < 16)
+    // One IPP call per row is slower than OpenCV for short rows (the cost depends on the pixels, not the elements)
+    if(len < 16 || width <= 4)
+        return CV_HAL_ERROR_NOT_IMPLEMENTED;
+
+    // 16U/16S C1 SUM into 32F: slower than OpenCV SIMD with 1 thread for narrow rows
+    if(dim == 1 && op == cv::REDUCE_SUM && cn == 1 && ddepth == CV_32F && (depth == CV_16U || depth == CV_16S) && width < 512)
         return CV_HAL_ERROR_NOT_IMPLEMENTED;
 
 #endif // IPP_CALLS_ENFORCED
