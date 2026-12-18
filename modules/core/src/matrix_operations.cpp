@@ -738,18 +738,13 @@ void cv::reduce(InputArray _src, OutputArray _dst, int dim, int op, int dtype)
             temp.create(dst.size(), CV_MAKETYPE(ddepth, cn));
     }
 
-    // CALL_HAL would return before the REDUCE_AVG scaling below
-    int halRes = cv_hal_reduce(src.data, src.step, src.type(), src.cols, src.rows,
-                               temp.data, temp.step, temp.type(), dim, op);
-    if( halRes == CV_HAL_ERROR_OK )
+    auto scaleAverage = [&]()
     {
         if( op0 == REDUCE_AVG )
             temp.convertTo(dst, dst.type(), 1./(dim == 0 ? src.rows : src.cols));
-        return;
-    }
-    else if( halRes != CV_HAL_ERROR_NOT_IMPLEMENTED )
-        CV_Error_(cv::Error::StsInternal,
-                  ("HAL implementation reduce ==> " CVAUX_STR(cv_hal_reduce) " returned %d (0x%08x)", halRes, halRes));
+    };
+    CALL_HAL_RET2(reduce, cv_hal_reduce, scaleAverage(), src.data, src.step, src.type(), src.cols, src.rows,
+                  temp.data, temp.step, temp.type(), dim, op);
 
     ReduceFunc func = 0;
     // Keep the int kernels unless the reduction length permits overflow.
@@ -980,9 +975,7 @@ void cv::reduce(InputArray _src, OutputArray _dst, int dim, int op, int dtype)
                   "Unsupported combination of input and output array formats" );
 
     func( src, temp );
-
-    if( op0 == REDUCE_AVG )
-        temp.convertTo(dst, dst.type(), 1./(dim == 0 ? src.rows : src.cols));
+    scaleAverage();
 }
 
 
