@@ -743,8 +743,14 @@ void cv::reduce(InputArray _src, OutputArray _dst, int dim, int op, int dtype)
         if( op0 == REDUCE_AVG )
             temp.convertTo(dst, dst.type(), 1./(dim == 0 ? src.rows : src.cols));
     };
+    size_t halDstStep = temp.step[0];
+    if (dim == 1 && temp.rows == 1)
+    {
+        // A fixed row vector can back the HAL's logical output column.
+        halDstStep = temp.elemSize();
+    }
     CALL_HAL_RET2(reduce, cv_hal_reduce, scaleAverage(), src.data, src.step, src.type(), src.cols, src.rows,
-                  temp.data, temp.step, temp.type(), dim, op);
+                  temp.data, halDstStep, temp.type(), dim, op);
 
     ReduceFunc func = 0;
     // Keep the int kernels unless the reduction length permits overflow.
