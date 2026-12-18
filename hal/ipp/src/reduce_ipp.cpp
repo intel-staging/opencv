@@ -169,8 +169,7 @@ static ReduceRowFunc getReduceRowFunc(int op, int src_type, int ddepth, int widt
         case CV_16UC1: return sumSqrRow<Ipp16u, 1, ippiDotProd_16u64f_C1R>;
         case CV_16UC3: return sumSqrRow<Ipp16u, 3, ippiDotProd_16u64f_C3R>;
         case CV_16UC4: return sumSqrRow<Ipp16u, 4, ippiDotProd_16u64f_C4R>;
-        case CV_16SC1: // Adjacent -32768 values can overflow IPP's dot product.
-            return enforceIPP ? sumSqrRow<Ipp16s, 1, ippiDotProd_16s64f_C1R> : nullptr;
+        // No 16S case: adjacent -32768 values can overflow IPP's dot product.
         case CV_32SC1: return sumSqrRow<Ipp32s, 1, ippiDotProd_32s64f_C1R>;
         case CV_32SC3: return sumSqrRow<Ipp32s, 3, ippiDotProd_32s64f_C3R>;
         case CV_32SC4: return sumSqrRow<Ipp32s, 4, ippiDotProd_32s64f_C4R>;
@@ -199,7 +198,7 @@ static IppStatus minMaxEvery(const void* src, void* acc, int len)
     return CV_INSTRUMENT_FUN_IPP(fn, (const T*)acc, (const T*)src, (T*)acc, (Ipp32u)len);
 }
 
-static AccumulateFunc getAccumulateFunc(int op, int depth, int ddepth)
+static AccumulateFunc getAccumulateFunc(int op, int depth, int ddepth, int height)
 {
     if (op == cv::REDUCE_SUM || op == cv::REDUCE_SUM2)
     {
@@ -208,7 +207,13 @@ static AccumulateFunc getAccumulateFunc(int op, int depth, int ddepth)
         const bool sum = op == cv::REDUCE_SUM;
         switch (depth)
         {
-        case CV_8U:  return sum ? accumulateRow<Ipp8u,  ippiAdd_8u32f_C1IR> : accumulateRow<Ipp8u,  ippiAddSquare_8u32f_C1IR>;
+        case CV_8U:
+            // Beyond 2^24, rounding after each row can change the final sum.
+            if (height > (1 << 24) / (sum ? 255 : 255 * 255))
+            {
+                return nullptr;
+            }
+            return sum ? accumulateRow<Ipp8u, ippiAdd_8u32f_C1IR> : accumulateRow<Ipp8u, ippiAddSquare_8u32f_C1IR>;
         case CV_16U: return sum ? accumulateRow<Ipp16u, ippiAdd_16u32f_C1IR> : accumulateRow<Ipp16u, ippiAddSquare_16u32f_C1IR>;
         case CV_32F: return sum ? accumulateRow<Ipp32f, ippiAdd_32f_C1IR> : accumulateRow<Ipp32f, ippiAddSquare_32f_C1IR>;
         default: return nullptr;
@@ -248,7 +253,7 @@ int ipp_hal_reduce(const uchar* src_data, size_t src_step, int src_type, int wid
         return CV_HAL_ERROR_NOT_IMPLEMENTED;
 
     ReduceRowFunc reduceRow = dim == 1 ? getReduceRowFunc(op, src_type, ddepth, width) : nullptr;
-    AccumulateFunc accumulate = dim == 0 && enforceIPP ? getAccumulateFunc(op, depth, ddepth) : nullptr;
+    AccumulateFunc accumulate = dim == 0 && enforceIPP ? getAccumulateFunc(op, depth, ddepth, height) : nullptr;
     if (!reduceRow && !accumulate)
         return CV_HAL_ERROR_NOT_IMPLEMENTED;
 
