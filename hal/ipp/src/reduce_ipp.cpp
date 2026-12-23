@@ -65,6 +65,25 @@ static IppStatus sumSqrRow(const void* src, int width, void* dst)
         return CV_INSTRUMENT_FUN_IPP(fn, row, step, row, step, roi, (Ipp64f*)dst);
 }
 
+static IppStatus sumSqrRow16s(const void* src, int width, void* dst)
+{
+    const Ipp16s* row = (const Ipp16s*)src;
+    const IppiSize roi = { width, 1 };
+    Ipp16s minVal = 0;
+    IppStatus status = CV_INSTRUMENT_FUN_IPP(ippiMin_16s_C1R, row, width * (int)sizeof(Ipp16s), roi, &minVal);
+    if (status < 0)
+        return status;
+    if (minVal != SHRT_MIN)
+        return sumSqrRow<Ipp16s, 1, ippiDotProd_16s64f_C1R>(src, width, dst);
+
+    // Rows with the minimum 16S value are summed here in 64-bit integers.
+    int64 sum = 0;
+    for (int x = 0; x < width; ++x)
+        sum += (int)row[x] * row[x];
+    *(Ipp64f*)dst = (Ipp64f)sum;
+    return ippStsNoErr;
+}
+
 static IppStatus sumSqrRow64f(const void* src, int width, void* dst)
 {
     return CV_INSTRUMENT_FUN_IPP(ippsDotProd_64f, (const Ipp64f*)src, (const Ipp64f*)src, width, (Ipp64f*)dst);
@@ -160,6 +179,8 @@ static ReduceRowFunc getReduceRowFunc(int op, int src_type, int ddepth, int widt
     }
     if (op == cv::REDUCE_SUM2)
     {
+        if (!enforceIPP && src_type == CV_16SC1 && width < 32) // Two IPP calls per row.
+            return nullptr;
         switch (src_type)
         {
         case CV_8UC1:  return sumSqrRow<Ipp8u,  1, ippiDotProd_8u64f_C1R>;
@@ -168,7 +189,7 @@ static ReduceRowFunc getReduceRowFunc(int op, int src_type, int ddepth, int widt
         case CV_16UC1: return sumSqrRow<Ipp16u, 1, ippiDotProd_16u64f_C1R>;
         case CV_16UC3: return sumSqrRow<Ipp16u, 3, ippiDotProd_16u64f_C3R>;
         case CV_16UC4: return sumSqrRow<Ipp16u, 4, ippiDotProd_16u64f_C4R>;
-        // 16S is left to the OpenCV implementation.
+        case CV_16SC1: return sumSqrRow16s; // IPP ICV has no C3 and C4 versions.
         case CV_32SC1: return sumSqrRow<Ipp32s, 1, ippiDotProd_32s64f_C1R>;
         case CV_32SC3: return sumSqrRow<Ipp32s, 3, ippiDotProd_32s64f_C3R>;
         case CV_32SC4: return sumSqrRow<Ipp32s, 4, ippiDotProd_32s64f_C4R>;
