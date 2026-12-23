@@ -36,7 +36,7 @@ static IppStatus sumRow(const void* src, int width, void* dst)
 template<int cn, auto fn>
 static IppStatus sumRow16s(const void* src, int width, void* dst)
 {
-    // At most 65536 values of -32768 fit in IPP's signed 32-bit partial sum.
+    // Sum long rows in blocks and combine the partial sums in double.
     const int blockWidth = 1 << 16;
     int count = std::min(width, blockWidth);
     IppStatus status = sumRow<Ipp16s, cn, fn>(src, count, dst);
@@ -94,7 +94,7 @@ static ReduceRowFunc getReduceRowFunc(int op, int src_type, int ddepth, int widt
     const int depth = CV_MAT_DEPTH(src_type);
     const int cn = CV_MAT_CN(src_type);
     const int len = width * cn;
-    if (!enforceIPP && len <= 16) // Supported by IPP, but slower than OpenCV: IPP is called once per row.
+    if (!enforceIPP && (len < 16 || width <= 4)) // Short rows do not pay for one IPP call per row.
         return nullptr;
 
     if (op == cv::REDUCE_MIN || op == cv::REDUCE_MAX)
@@ -113,7 +113,7 @@ static ReduceRowFunc getReduceRowFunc(int op, int src_type, int ddepth, int widt
         case CV_16SC3: return getMinMaxRow<Ipp16s, 3, ippiMin_16s_C3R, ippiMax_16s_C3R>(op);
         case CV_16SC4: return getMinMaxRow<Ipp16s, 4, ippiMin_16s_C4R, ippiMax_16s_C4R>(op);
         case CV_32SC1: return op == cv::REDUCE_MIN ? ippsReduceRow<Ipp32s, ippsMin_32s> : ippsReduceRow<Ipp32s, ippsMax_32s>;
-        case CV_32FC1: // IPP handles leading and trailing NaNs differently from OpenCV.
+        case CV_32FC1: // The result for rows with NaN can differ from OpenCV.
             return enforceIPP ? getMinMaxRow<Ipp32f, 1, ippiMin_32f_C1R, ippiMax_32f_C1R>(op) : nullptr;
         default: return nullptr;
         }
@@ -126,7 +126,7 @@ static ReduceRowFunc getReduceRowFunc(int op, int src_type, int ddepth, int widt
 
     if (op == cv::REDUCE_SUM)
     {
-        // A wide 8U sum can overflow 32S; the C4 primitive also miscounts wide rows.
+        // Very wide rows: the sum may not fit in 32S. C4 is limited to the same width.
         if (depth == CV_8U && width > INT_MAX / 255 && (ddepth == CV_32S || cn == 4))
             return nullptr;
         if (!enforceIPP) // The CPU sum kernels are faster for these cases.
@@ -135,7 +135,9 @@ static ReduceRowFunc getReduceRowFunc(int op, int src_type, int ddepth, int widt
                 return nullptr;
             if ((src_type == CV_16UC1 || src_type == CV_16SC1) && ddepth == CV_32F && width < 512)
                 return nullptr;
-            if (src_type == CV_32FC1 || src_type == CV_64FC1)
+            if (src_type == CV_32FC1 && (ddepth == CV_32F || width < 640))
+                return nullptr;
+            if (src_type == CV_64FC1 && width < 1920)
                 return nullptr;
         }
         switch (src_type)
@@ -158,9 +160,6 @@ static ReduceRowFunc getReduceRowFunc(int op, int src_type, int ddepth, int widt
     }
     if (op == cv::REDUCE_SUM2)
     {
-        // The 8U kernels accumulate squares in 32 bits.
-        if (depth == CV_8U && len > INT_MAX / (255 * 255))
-            return nullptr;
         switch (src_type)
         {
         case CV_8UC1:  return sumSqrRow<Ipp8u,  1, ippiDotProd_8u64f_C1R>;
@@ -169,7 +168,7 @@ static ReduceRowFunc getReduceRowFunc(int op, int src_type, int ddepth, int widt
         case CV_16UC1: return sumSqrRow<Ipp16u, 1, ippiDotProd_16u64f_C1R>;
         case CV_16UC3: return sumSqrRow<Ipp16u, 3, ippiDotProd_16u64f_C3R>;
         case CV_16UC4: return sumSqrRow<Ipp16u, 4, ippiDotProd_16u64f_C4R>;
-        // No 16S case: adjacent -32768 values can overflow IPP's dot product.
+        // 16S is left to the OpenCV implementation.
         case CV_32SC1: return sumSqrRow<Ipp32s, 1, ippiDotProd_32s64f_C1R>;
         case CV_32SC3: return sumSqrRow<Ipp32s, 3, ippiDotProd_32s64f_C3R>;
         case CV_32SC4: return sumSqrRow<Ipp32s, 4, ippiDotProd_32s64f_C4R>;
@@ -195,7 +194,10 @@ static IppStatus accumulateRow(const void* src, void* acc, int len)
 template<typename T, auto fn>
 static IppStatus minMaxEvery(const void* src, void* acc, int len)
 {
-    return CV_INSTRUMENT_FUN_IPP(fn, (const T*)acc, (const T*)src, (T*)acc, (Ipp32u)len);
+    if constexpr (std::is_same_v<T, Ipp8u>) // MIN/MAX of integers is symmetric: use the in-place form.
+        return CV_INSTRUMENT_FUN_IPP(fn, (const T*)src, (const T*)acc, (T*)acc, (Ipp32u)len);
+    else
+        return CV_INSTRUMENT_FUN_IPP(fn, (const T*)acc, (const T*)src, (T*)acc, (Ipp32u)len);
 }
 
 static AccumulateFunc getAccumulateFunc(int op, int depth, int ddepth, int height)
@@ -296,11 +298,14 @@ int ipp_hal_reduce(const uchar* src_data, size_t src_step, int src_type, int wid
     else
     {
         const bool fromFirstRow = depth == ddepth && op != cv::REDUCE_SUM2;
-        nstripes = std::max(1, (int)rowBytes / 1024);
+        // Split by total work, but keep at least a cache line per stripe.
+        nstripes = (int)std::clamp<int64>(len * height / (64 * 1024), 1, std::max<int64>(1, rowBytes / 64));
         cv::parallel_for_(cv::Range(0, (int)len), [&](const cv::Range& range)
         {
             const int n = range.size();
-            uchar* acc = dst_data + range.start * desz;
+            // Private to this stripe: stripes that accumulate in dst share cache lines at their borders.
+            cv::AutoBuffer<uchar> buffer(n * desz);
+            uchar* acc = buffer.data();
             const uchar* src = src_data + range.start * esz;
             if (fromFirstRow)
                 memcpy(acc, src, n * esz);
@@ -314,6 +319,7 @@ int ipp_hal_reduce(const uchar* src_data, size_t src_step, int src_type, int wid
                     return;
                 }
             }
+            memcpy(dst_data + range.start * desz, acc, n * desz);
         }, nstripes);
     }
     if (!ok)
