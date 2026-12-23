@@ -1372,6 +1372,27 @@ inline int hal_ni_sum(const uchar *src_data, size_t src_step, int src_type, int 
 //! @endcond
 
 /**
+ @brief Reduces a 2D matrix along one axis, independently for each channel.
+ @param src_data Source data
+ @param src_step Source row stride in bytes
+ @param src_type Source matrix type
+ @param width,height Source dimensions in pixels
+ @param dst_data Destination data
+ @param dst_step Destination row stride in bytes
+ @param dst_type Destination matrix type, with the same channel count as the source
+ @param dim 0 produces a single row; 1 produces a single column
+ @param op cv::REDUCE_SUM, cv::REDUCE_SUM2, cv::REDUCE_MIN or cv::REDUCE_MAX.
+           For cv::REDUCE_AVG the caller requests a sum and scales the result.
+ */
+inline int hal_ni_reduce(const uchar* src_data, size_t src_step, int src_type, int width, int height,
+                         uchar* dst_data, size_t dst_step, int dst_type, int dim, int op)
+{ return CV_HAL_ERROR_NOT_IMPLEMENTED; }
+
+//! @cond IGNORED
+#define cv_hal_reduce hal_ni_reduce
+//! @endcond
+
+/**
    @brief inRange (lower_bound <= src_value) && (src_value <= upper_bound) ? 255 : 0
    @param src_data Source image data
    @param src_step Source image step
