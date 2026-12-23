@@ -94,7 +94,7 @@ static ReduceRowFunc getReduceRowFunc(int op, int src_type, int ddepth, int widt
     const int depth = CV_MAT_DEPTH(src_type);
     const int cn = CV_MAT_CN(src_type);
     const int len = width * cn;
-    if (!enforceIPP && (len < 16 || width <= 4)) // Short rows do not pay for one IPP call per row.
+    if (!enforceIPP && len <= 16) // Supported by IPP, but slower than OpenCV: IPP is called once per row.
         return nullptr;
 
     if (op == cv::REDUCE_MIN || op == cv::REDUCE_MAX)
